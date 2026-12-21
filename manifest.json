@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Zigerus/Jellyfin-MonWUI-Plugin/main/img/icon.png",
     "versions": [
       {
+        "version": "4.0.0.103",
+        "changelog": "### Fixes\n- Notifications no longer report \"is online from\" / \"has disconnected from\". Jellyfin writes one of each whenever a browser's connection drops and comes back, which for one person watching was dozens a day, each one a toast for every admin. They are left out of the toasts, the bell count and the System tab. Playback started/stopped and the other system lines are unchanged.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/Zigerus/Jellyfin-MonWUI-Plugin/releases/download/v4.0.0.103/JMSFusion_4.0.0.103_12.0.0.zip",
+        "checksum": "D1193B8CED74789986788E76B59CA405",
+        "timestamp": "2026-12-21T05:46:45"
+      },
+      {
         "version": "4.0.0.102",
         "changelog": "### Changes\n- The watched button now works like Jellyfin's own tick: a title that is not watched (part way through or untouched) is marked watched, a watched title is marked unwatched. It shows \"Mark unwatched\" with a gold tick on a watched title.\n- The button is also on the cards of the custom (tag) rows and on their category pages. There it turns over in place and the card stays, so a title marked by mistake can be put back. On a series card it marks the whole series, as Jellyfin does.\n- Continue Watching is unchanged: its titles are never already watched, so the button there marks watched and the title leaves the row.",
         "targetAbi": "12.0.0.0",
