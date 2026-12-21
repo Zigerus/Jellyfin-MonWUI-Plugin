@@ -14,6 +14,7 @@ original authors (G-grbz and contributors) are kept.
 ### Fixes
 - Clicking a row card while its hover preview was showing opened the details popup and then sent the browser to the title's full page. The preview's link handler now leaves row cards to their own click handler.
 - The row card fix above also covers the cards on a custom row's category page.
+- With the notifications tray open in hover mode, the settings gear beside the bell could not be clicked: the tray stayed open over it and took the click. 4.0.0.104's keep-open zone reached across the whole header row; it now starts below the bell.
 - The settings window's `:has()` style rules made the browser restyle the whole page after every change anywhere on it (a poster arriving counts). They are now switched off while no settings window is on screen and restored when one opens. Measured on a long library page this was most of the scrolling cost.
 - A page froze for minutes when a long list grew in place (2,900 cards appended one at a time: 262 s, now 8 s). The feature-CSS observer searched the whole list once per appended card; it now searches each changed container once per batch.
 

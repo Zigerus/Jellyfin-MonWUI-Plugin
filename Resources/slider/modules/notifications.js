@@ -175,10 +175,12 @@ function setupNotifHover() {
     if (!b.width || !p.width) return false;
     const within = (r) => lastX >= r.left - GAP_PAD && lastX <= r.right + GAP_PAD && lastY >= r.top - GAP_PAD && lastY <= r.bottom + GAP_PAD;
     if (within(b) || within(p)) return true;
-    // the gap: between the bell's bottom and the tray's top, anywhere from the bell across to the tray
+    // the gap: between the bell's bottom and the tray's top, anywhere from the bell across to the tray.
+    // Fork Zigerus (4.0.0.105): it starts below the bell. In 4.0.0.104 it started at the bell's top, which took in
+    // the whole header row beside the bell, so the tray stayed open over the settings gear and swallowed its click.
+    if (p.top <= b.bottom) return false;
     const left = Math.min(b.left, p.left) - GAP_PAD, right = Math.max(b.right, p.right) + GAP_PAD;
-    const top = Math.min(b.top, p.top) - GAP_PAD, bottom = Math.max(b.bottom, p.top) + GAP_PAD;
-    return lastX >= left && lastX <= right && lastY >= top && lastY <= bottom;
+    return lastX >= left && lastX <= right && lastY >= b.bottom && lastY <= p.top + GAP_PAD;
   };
 
   const openLater = () => {
