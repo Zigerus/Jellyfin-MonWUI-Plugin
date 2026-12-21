@@ -1986,9 +1986,12 @@ async function fetchActivityLog(limit = 30) {
   const allowed = await canReadActivityLog();
   if (!allowed) return [];
   try {
-    const resp = await makeApiRequest(`/System/ActivityLog/Entries?StartIndex=0&Limit=${limit}`);
+    // Fork Zigerus (4.0.0.103): Jellyfin logs "is online from" / "has disconnected from" every time a browser's
+    // connection drops and comes back (dozens a day for one person watching). They are left out here, so they raise
+    // no toast, no bell count and no System line. More entries are asked for so the list still fills.
+    const resp = await makeApiRequest(`/System/ActivityLog/Entries?StartIndex=0&Limit=${Math.max(limit * 4, 100)}`);
     const items = Array.isArray(resp?.Items) ? resp.Items : (Array.isArray(resp) ? resp : []);
-    return items;
+    return items.filter((a) => a?.Type !== "SessionStarted" && a?.Type !== "SessionEnded").slice(0, limit);
   } catch (e) {
     const msg = String(e?.message || "");
     const code = e?.status;

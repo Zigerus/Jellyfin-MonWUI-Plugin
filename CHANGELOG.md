@@ -5,6 +5,11 @@ The upstream project by G-grbz was archived on 2026-08-19; this fork keeps it wo
 fixes bugs, closes a security hole and makes the home page lighter. License: GPL-3.0, credits to the
 original authors (G-grbz and contributors) are kept.
 
+## 4.0.0.103 (Zigerus build, Jellyfin 12)
+
+### Fixes
+- Notifications no longer report "is online from" / "has disconnected from". Jellyfin writes one of each whenever a browser's connection drops and comes back, which for one person watching was dozens a day, each one a toast for every admin. They are left out of the toasts, the bell count and the System tab. Playback started/stopped and the other system lines are unchanged.
+
 ## 4.0.0.102 (Zigerus build, Jellyfin 12)
 
 ### Changes
