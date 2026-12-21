@@ -15,3 +15,13 @@
 .collection-next-section .cnc-legend span{display:inline-flex;align-items:center;gap:8px}
 .collection-next-section .cnc-legend .cnc-seg{flex:none;width:22px}
 @media (max-width:640px){.collection-next-card .cnc-sub,.collection-next-section .cnc-legend{letter-spacing:.04em}.collection-next-section .cnc-legend{gap:16px}}
+
+/* Fork Zigerus (4.0.0.101): "Watched" on Continue Watching cards (recentRows.js buildMarkWatchedButton). */
+.personal-recs-card.has-mark-watched .cardBox{position:relative}
+.rr-mark-watched{align-items:center;-webkit-appearance:none;appearance:none;backdrop-filter:blur(6px);background:rgba(10,10,15,.78);border:1px solid hsla(240,12%,96%,.34);border-radius:999px;color:#f4f4f7;cursor:pointer;display:inline-flex;font-family:inherit;font-size:16px;font-weight:600;line-height:1;gap:8px;height:40px;margin:0;padding:0 16px 0 12px;transition:background .16s ease,border-color .16s ease,color .16s ease;white-space:nowrap;z-index:6}
+.rr-mark-watched svg{flex:0 0 auto;height:20px;width:20px}
+.personal-recs-card .rr-mark-watched{left:10px;position:absolute;top:10px}
+.rr-mark-watched:focus-visible,.rr-mark-watched:hover{background:#f4f4f7;border-color:#f4f4f7;color:#0a0a0f;outline:none}
+.rr-mark-watched.is-busy{cursor:progress;opacity:.6}
+.rr-mark-watched.is-failed{background:rgba(120,24,24,.92);border-color:rgba(255,140,140,.8);color:#fff;white-space:normal}
+.rr-mark-watched--hero{align-self:flex-start;margin-top:14px;position:relative}

@@ -1,4 +1,4 @@
-import { getSessionInfo, makeApiRequest, playNow, waitForAuthReadyStrict, getCachedUserTopGenres } from "../../Plugins/JMSFusion/runtime/api.js";
+import { getSessionInfo, makeApiRequest, playNow, waitForAuthReadyStrict, getCachedUserTopGenres, updatePlayedStatus } from "../../Plugins/JMSFusion/runtime/api.js";
 import { getConfig, getHomeSectionsRuntimeConfig, getManagedHomeSectionRuntimeOrder, COLLECTION_NEXT_WINDOWS, normalizeCollectionNextWindow } from "./config.js";
 import { getLanguageLabels } from "../language/index.js";
 import { attachMiniPosterHover } from "./studioHubsUtils.js";
@@ -36,7 +36,8 @@ import {
   seededShuffle,
   tagRowCacheType,
   tagRowDailySeed,
-  tagRowIncludeTypes
+  tagRowIncludeTypes,
+  tagRowItemFilter
 } from "./tagRows.js";
 import { resolveSliderAssetHref } from "./assetLinks.js";
 import {
@@ -549,7 +550,10 @@ async function readCachedList(kind, type, ttlMs, {
     const rec = await getMeta(STATE.db, metaKey(kind, type) + "|" + STATE.scope);
     const ids = Array.isArray(rec?.ids) ? Array.from(new Set(rec.ids.filter(Boolean))) : [];
     const updatedAt = Number(rec?.cacheStamp ?? rec?.updatedAt) || 0;
-    const fresh = (Date.now() - updatedAt) <= ttlMs;
+    // Fork Zigerus (4.0.0.101): a stamp from the future (a device whose clock was ahead when it saved; saved lists sync
+    // between devices) used to count as fresh until that time came, so the row never asked the server again.
+    const age = Date.now() - updatedAt;
+    const fresh = age >= 0 && age <= ttlMs;
 
     let liveIds = ids;
     if (validateIds) {
@@ -1484,6 +1488,8 @@ function attachHoverTrailer(cardEl, itemLike) {
       if (!__hoverIntent.get(cardEl)) return;
       if (!isTouch) {
         if (!cardEl.isConnected || !cardEl.matches(":hover")) return;
+        // Fork Zigerus (4.0.0.101): not while the pointer is on the card's Watched button
+        if (cardEl.querySelector(".rr-mark-watched:hover")) return;
       }
       try { window.dispatchEvent(new Event("closeAllMiniPopovers")); } catch {}
 
@@ -2349,10 +2355,12 @@ const TAG_ROW_FETCH_LIMIT = 300;
 
 async function fetchTagRowItems(userId, row) {
   const types = tagRowIncludeTypes(row);
+  // Fork Zigerus (4.0.0.101): the filter comes from tagRowItemFilter, shared with the row's own page.
+  const filter = tagRowItemFilter(row);
   const url =
-    `/Users/${userId}/Items?IncludeItemTypes=${encodeURIComponent(types.join(","))}&Recursive=true&` +
-    `Tags=${encodeURIComponent(row.tags.join("|"))}&` +
-    (row.genres.length ? `Genres=${encodeURIComponent(row.genres.join("|"))}&` : ``) +
+    `/Users/${userId}/Items?IncludeItemTypes=${encodeURIComponent(filter.IncludeItemTypes)}&Recursive=true&` +
+    `Tags=${encodeURIComponent(filter.Tags)}&` +
+    (filter.Genres ? `Genres=${encodeURIComponent(filter.Genres)}&` : ``) +
     `Fields=${encodeURIComponent(TOP_RANK_FIELDS)}&EnableUserData=true&SortBy=SortName&SortOrder=Ascending&` +
     `Limit=${TAG_ROW_FETCH_LIMIT}&ImageTypeLimit=1&EnableImageTypes=Primary,Backdrop,Logo`;
   const data = await makeApiRequest(url);
@@ -3312,12 +3320,97 @@ function queueEnterAnimation(el) {
   return el;
 }
 
+// Fork Zigerus (4.0.0.101): "Mark watched" on Continue Watching cards. One click marks the title played, which takes it off
+// Continue Watching (here and on every other client). The ids marked in this page session are remembered with the
+// server's time of the mark, so a saved row list or a request already on its way cannot bring the card back. A title
+// played again after that (here or on another device) has a later "last played" and shows again: the home page can
+// stay open for days.
+const MARKED_WATCHED_IDS = new Map();
+
+function isMarkedWatchedThisSession(item) {
+  const id = String(item?.Id || "").replace(/-/g, "").toLowerCase();
+  if (!id || !MARKED_WATCHED_IDS.has(id)) return false;
+  return !(getLastPlayedTs(item) > MARKED_WATCHED_IDS.get(id));
+}
+
+async function markItemWatched(itemId) {
+  const id = String(itemId || "").trim();
+  if (!id) throw new Error("markItemWatched: no item id");
+  const { userId } = getSessionInfo();
+  // Jellyfin's own "mark played": sets Played and clears the resume position. (A bare UserData { Played: true } leaves
+  // the position in place.) The response is the item's new user data; a failure throws and nothing is hidden.
+  const result = await makeApiRequest(`/UserPlayedItems/${encodeURIComponent(id)}?userId=${encodeURIComponent(userId)}`, { method: "POST" });
+  // the server stamps the mark as the title's "last played"; without it, this device's clock plus a minute of slack
+  const stamped = Date.parse(result?.LastPlayedDate || "");
+  MARKED_WATCHED_IDS.set(id.replace(/-/g, "").toLowerCase(), Number.isFinite(stamped) ? stamped : Date.now() + 60_000);
+  // MonWUI's own saved copies (slider, watchlist) learn it the usual way; the title is already played if this fails.
+  try { await updatePlayedStatus(id, true); } catch (e) { console.warn("recentRows: local played update failed:", e); }
+}
+
+function buildMarkWatchedButton(itemId, onMarkWatched, extraClass = "") {
+  const labels = config.languageLabels || {};
+  const text = labels.markWatched || "Mark watched";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `rr-mark-watched${extraClass ? ` ${extraClass}` : ""}`;
+  btn.title = labels.markWatchedTitle || "Mark as watched and take it off Continue Watching";
+  btn.setAttribute("aria-label", btn.title);
+  btn.innerHTML =
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5L19.5 7"/></svg>` +
+    `<span class="rr-mark-watched-text">${escapeHtml(text)}</span>`;
+  const swallow = (e) => { try { e.stopPropagation(); } catch {} };
+  // the card under it opens the details popup on click, plays on double click and previews on hover
+  for (const type of ["dblclick", "pointerdown", "mousedown", "touchstart", "keydown"]) {
+    btn.addEventListener(type, swallow, { passive: true });
+  }
+  // While the pointer is on the button the card's hover preview stays away (it would open on top of the button);
+  // moving from the button onto the card starts the preview's wait again.
+  const cardPreview = () => {
+    const cardEl = btn.closest(".personal-recs-card");
+    return { cardEl, bound: cardEl ? __boundPreview.get(cardEl) : null };
+  };
+  btn.addEventListener("pointerenter", (e) => {
+    if (e.pointerType === "touch") return;
+    try { cardPreview().bound?.onLeave?.({ pointerType: "mouse", relatedTarget: null }); } catch {}
+  }, { passive: true });
+  btn.addEventListener("pointerleave", (e) => {
+    if (e.pointerType === "touch") return;
+    const { cardEl, bound } = cardPreview();
+    if (cardEl && e.relatedTarget && cardEl.contains(e.relatedTarget)) {
+      try { __cooldownUntil.set(cardEl, 0); bound?.onEnter?.(e); } catch {}
+    }
+  }, { passive: true });
+  btn.addEventListener("click", async (e) => {
+    try { e.preventDefault(); e.stopPropagation(); } catch {}
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.classList.add("is-busy");
+    try {
+      await onMarkWatched(itemId, btn);
+    } catch (err) {
+      console.warn("recentRows: mark watched failed:", err);
+      const textEl = btn.querySelector(".rr-mark-watched-text");
+      btn.classList.remove("is-busy");
+      btn.classList.add("is-failed");
+      if (textEl) textEl.textContent = labels.markWatchedFailed || "Could not mark it as watched";
+      setTimeout(() => {
+        if (!btn.isConnected) return;
+        btn.classList.remove("is-failed");
+        if (textEl) textEl.textContent = text;
+        btn.disabled = false;
+      }, 4000);
+    }
+  }, { passive: false });
+  return btn;
+}
+
 function createRecommendationCard(item, serverId, {
   aboveFold = false,
   showProgress = false,
   variant = "default",
   rank = null,
-  noEnter = false
+  noEnter = false,
+  onMarkWatched = null
 } = {}) {
   const { itemId, itemName } = primeItemIdentity(item);
   const card = document.createElement("div");
@@ -3539,6 +3632,12 @@ function createRecommendationCard(item, serverId, {
     img.setAttribute("sizes", IS_MOBILE ? sizesMobile : sizesDesk);
   } catch {}
 
+  // Fork Zigerus (4.0.0.101): outside the link, so a click on it is never a click on the card.
+  if (itemId && typeof onMarkWatched === "function") {
+    card.classList.add("has-mark-watched");
+    card.querySelector(".cardBox")?.appendChild(buildMarkWatchedButton(itemId, onMarkWatched));
+  }
+
   const cardLink = card.querySelector(".cardLink");
   if (cardLink) {
     cardLink.addEventListener("click", async (e) => {
@@ -3754,7 +3853,7 @@ async function resolveHeroPreviewItemId(item) {
   return itemId;
 }
 
-async function createRowHeroCard(item, serverId, labelText, { showProgress = false } = {}) {
+async function createRowHeroCard(item, serverId, labelText, { showProgress = false, onMarkWatched = null } = {}) {
   const { itemId } = primeItemIdentity(item);
   const hero = document.createElement("div");
   hero.className = "dir-row-hero";
@@ -3881,6 +3980,11 @@ async function createRowHeroCard(item, serverId, labelText, { showProgress = fal
   };
 
   hero.addEventListener("click", openDetails);
+  // Fork Zigerus (4.0.0.101): the row's big card is its most recent title, so it gets the Watched button too.
+  if (itemId && typeof onMarkWatched === "function") {
+    hero.classList.add("has-mark-watched");
+    hero.querySelector(".dir-row-hero-meta-container")?.appendChild(buildMarkWatchedButton(itemId, onMarkWatched, "rr-mark-watched--hero"));
+  }
   hero.tabIndex = 0;
   hero.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") openDetails(e);
@@ -4522,6 +4626,7 @@ async function fillSectionWithItemsInner({
   deferNetworkRender = false,
   tagRowId = "",
   afterRowHtml = "",
+  markWatched = false,
 }) {
   const { section, row, heroHost, scrollWrap } = buildSectionSkeleton({
     titleText,
@@ -4595,6 +4700,9 @@ async function fillSectionWithItemsInner({
     return false;
   };
 
+  let lastRenderedItems = [];
+  const handleMarkWatched = markWatched ? (itemId) => handleMarkWatchedInner(itemId) : null;
+
   const renderResolvedItems = async (sourceItems, { aboveFoldLimit = 2, instant = false } = {}) => {
     stopProgressiveRender();
     const renderPass = ++__renderPass;
@@ -4603,9 +4711,12 @@ async function fillSectionWithItemsInner({
       return false;
     }
 
-    const pool = sourceItems.slice();
+    // Fork Zigerus (4.0.0.101): a title marked watched here stays out, whatever list (saved or late) is being drawn.
+    const pool = markWatched ? sourceItems.filter((x) => !isMarkedWatchedThisSession(x)) : sourceItems.slice();
+    if (markWatched && !pool.length) return removeSection();
     await attachMusicPosterSources(pool);
     if (!isPassCurrent()) return false;
+    lastRenderedItems = pool.slice();
 
     let best = null;
     if (useHero && pool.length) {
@@ -4626,11 +4737,12 @@ async function fillSectionWithItemsInner({
       : pool.slice();
 
     const keepHero = !!(useHero && best && heroHost.__jmsHeroId === best.Id && heroHost.firstChild && !showProgress);
+    if (!best) { heroHost.innerHTML = ""; heroHost.__jmsHeroId = null; }
     if (!keepHero) {
       heroHost.innerHTML = "";
       heroHost.__jmsHeroId = null;
       if (useHero && best) {
-        const hero = await createRowHeroCard(best, STATE.serverId, heroLabel, { showProgress });
+        const hero = await createRowHeroCard(best, STATE.serverId, heroLabel, { showProgress, onMarkWatched: handleMarkWatched });
         if (!isPassCurrent()) return false;
         heroHost.appendChild(hero);
         heroHost.__jmsHeroId = best.Id;
@@ -4676,7 +4788,8 @@ async function fillSectionWithItemsInner({
           showProgress,
           variant: cardVariant,
           rank: cardVariant === "top10" ? (index + 1) : null,
-          noEnter: instant
+          noEnter: instant,
+          onMarkWatched: handleMarkWatched
         }),
         onAppend: () => {
           if (!scrollerReady) {
@@ -4700,6 +4813,29 @@ async function fillSectionWithItemsInner({
       });
     });
   };
+
+  // Fork Zigerus (4.0.0.101): after "Watched" the row asks the server again. The title is no longer resumable, so the
+  // answer leaves it out, brings in the next one and rewrites the row's saved list; if that request fails, the row is
+  // redrawn from what it last showed, minus the title.
+  async function handleMarkWatchedInner(itemId) {
+    await markItemWatched(itemId);
+    if (!isRenderCurrent()) return;
+    let items = null;
+    try { items = await fetcher(); } catch (e) { console.warn("recentRows: refresh after watched failed:", e); }
+    if (!isRenderCurrent()) return;
+    if (!Array.isArray(items) || (!items.length && lastRenderedItems.some((x) => !isMarkedWatchedThisSession(x)))) {
+      // no answer (or an empty one while other titles are still on screen): keep those
+      items = lastRenderedItems;
+    }
+    items = items.filter((x) => !isMarkedWatchedThisSession(x));
+    if (!items.length) { removeSection(); return; }
+    // the redraw empties and refills the row: keep it scrolled where it was (clearing several old titles in a row)
+    const scrollLeft = row.scrollLeft;
+    await renderResolvedItems(items, { aboveFoldLimit: IS_MOBILE ? 4 : 6, instant: true });
+    if (scrollLeft > 0 && isRenderCurrent()) {
+      try { row.scrollLeft = Math.min(scrollLeft, Math.max(0, row.scrollWidth - row.clientWidth)); row.dispatchEvent(new Event("scroll")); } catch {}
+    }
+  }
 
   let cachedItems = [];
   let cachedFresh = false;
@@ -5262,6 +5398,12 @@ async function initAndRender({ sectionKey = "recentRows", mountState = null } = 
       cardVariant: byRating ? "top10" : "default",
       deferNetworkRender: false,
       tagRowId: tagRow.id,
+      // Fork Zigerus (4.0.0.101): the row's title opens a page of everything in the row's category.
+      onSeeAll: () => {
+        import("./genreExplorer.js")
+          .then((mod) => mod.openTagRowExplorer(tagRow))
+          .catch((err) => console.error("recentRows: tag row page failed to open:", err));
+      },
       fetcher: Object.assign(
         () => fetchTagRowItems(userId, tagRow),
         { cachedItems: () => loadCachedTagRowItems(tagRow) }
@@ -5639,6 +5781,7 @@ async function initAndRender({ sectionKey = "recentRows", mountState = null } = 
         }
       ),
       onSeeAll: () => openResumePage("Movie"),
+      markWatched: true,
       randomHero: true
     }));
   }
@@ -5668,6 +5811,7 @@ async function initAndRender({ sectionKey = "recentRows", mountState = null } = 
           }
         ),
         onSeeAll: () => openResumePage("Episode"),
+        markWatched: true,
         randomHero: true
       }));
     } else {
@@ -5693,6 +5837,7 @@ async function initAndRender({ sectionKey = "recentRows", mountState = null } = 
             }
           ),
           onSeeAll: () => gotoHash(`#/tv?topParentId=${encodeURIComponent(tvLibId)}&collectionType=tvshows&tab=1`),
+          markWatched: true,
           randomHero: true
         }));
       }
@@ -5804,6 +5949,7 @@ async function initAndRender({ sectionKey = "recentRows", mountState = null } = 
           }
         ),
         onSeeAll: () => gotoHash(`#/list.html?parentId=${encodeURIComponent(libId)}&tab=resume`),
+        markWatched: true,
         randomHero: true
       }));
     }

@@ -5,6 +5,7 @@ import { openDetailsModal } from "./detailsModalLoader.js";
 import { faIconHtml } from "./faIcons.js";
 import { resolveSliderAssetHref } from "./assetLinks.js";
 import { formatOfficialRatingLabel } from "./utils.js";
+import { tagRowItemFilter } from "./tagRows.js";
 
 const IS_MOBILE = (navigator.maxTouchPoints > 0) || (window.innerWidth <= 820);
 
@@ -49,7 +50,7 @@ function getDetailsUrl(itemId, serverId) {
 }
 
 function getActiveExplorerServerId() {
-  return __serverId || __d_serverId || __p_serverId || getSessionInfo()?.serverId || "";
+  return __serverId || __d_serverId || __p_serverId || __t_serverId || getSessionInfo()?.serverId || "";
 }
 
 function getExplorerCardOrigin(cardEl) {
@@ -107,6 +108,9 @@ function closeActiveExplorers() {
   }
   if (__p_overlay) {
     try { closePersonalExplorer(true); } catch {}
+  }
+  if (__t_overlay) {
+    try { closeTagRowExplorer(true); } catch {}
   }
 }
 
@@ -579,6 +583,239 @@ export function closeDirectorExplorer(skipAnimation = false) {
   d_animatedCloseThen(cleanup);
 }
 
+// Fork Zigerus (4.0.0.101): a tag row's own page. Clicking the row's title on the home page opens it: every film / show
+// in the row's category (the row itself shows a daily 20 or a top 10), A to Z, loaded as you scroll. It is the explorer
+// above shown full screen ("tag-row-page"), with a Back button; the browser's Back, Escape and any route change close it.
+let __t_overlay = null;
+let __t_abort = null;
+let __t_busy = false;
+let __t_done = false;
+let __t_startIndex = 0;
+let __t_serverId = "";
+let __t_io = null;
+let __t_row = null;
+let __t_isClosing = false;
+let __t_pushedHistory = false;
+
+function injectTagRowPageStyles() {
+  if (document.getElementById('tag-row-page-css')) return;
+  const st = document.createElement('style');
+  st.id = 'tag-row-page-css';
+  st.textContent = `
+    .genre-explorer-overlay.tag-row-page { background: var(--lumen-bg, #0a0a0f); backdrop-filter: none; align-items: stretch; z-index: 1200; }
+    .tag-row-page .genre-explorer { inline-size: 100vw; block-size: 100vh; block-size: 100dvh; max-inline-size: none; border: 0; border-radius: 0; box-shadow: none; background: var(--lumen-bg, #0a0a0f); color: var(--lumen-text, #f4f4f7); }
+    .tag-row-page .ge-header { justify-content: flex-start; gap: 20px; padding: 18px clamp(16px, 4vw, 64px); background: var(--lumen-bg, #0a0a0f); border-bottom: 1px solid var(--lumen-line-strong, rgba(244,244,247,0.18)); }
+    .tag-row-page .trp-back { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; height: 48px; padding: 0 20px 0 14px; border-radius: 999px; border: 1px solid var(--lumen-line-strong, rgba(244,244,247,0.28)); background: rgba(244,244,247,0.06); color: var(--lumen-text, #f4f4f7); font: 600 18px/1 var(--lumen-sans, system-ui, sans-serif); cursor: pointer; }
+    .tag-row-page .trp-back:hover, .tag-row-page .trp-back:focus-visible { background: rgba(244,244,247,0.14); border-color: var(--lumen-accent, #29c4d4); outline: none; }
+    .tag-row-page .trp-back svg { width: 22px; height: 22px; }
+    .tag-row-page .trp-heading { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+    .tag-row-page .ge-title { font: 400 clamp(28px, 3vw, 40px)/1.1 var(--lumen-serif, Georgia, serif); letter-spacing: 0; color: var(--lumen-text, #f4f4f7); white-space: normal; }
+    .tag-row-page .trp-count { font: 500 16px/1.2 var(--lumen-mono, ui-monospace, monospace); letter-spacing: 0.06em; text-transform: uppercase; color: var(--lumen-text-72, rgba(244,244,247,0.72)); }
+    .tag-row-page .ge-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px; padding: 24px clamp(16px, 4vw, 64px) 64px; }
+    .tag-row-page .ge-empty { font-size: 20px; color: var(--lumen-text-72, rgba(244,244,247,0.72)); }
+    @media (max-width: 640px) {
+      .tag-row-page .ge-header { gap: 12px; padding: 12px 12px; }
+      .tag-row-page .trp-back span { display: none; }
+      .tag-row-page .trp-back { padding: 0 13px; }
+      .tag-row-page .ge-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; padding: 14px 12px 48px; }
+    }
+  `;
+  document.head.appendChild(st);
+}
+
+function t_countLabel(total, row) {
+  const labels = getConfig()?.languageLabels || {};
+  const n = Math.max(0, Number(total) || 0);
+  const show = row?.show === "Series" ? "Series" : row?.show === "Both" ? "Both" : "Movie";
+  const one = show === "Series" ? (labels.tagRowPageShow || "show") : show === "Both" ? (labels.tagRowPageTitle || "title") : (labels.tagRowPageFilm || "film");
+  const many = show === "Series" ? (labels.tagRowPageShows || "shows") : show === "Both" ? (labels.tagRowPageTitles || "titles") : (labels.tagRowPageFilms || "films");
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function t_escCloser(e) {
+  if (e.key !== 'Escape') return;
+  // the details popup opens above this page; its own Escape closes it first
+  if (document.querySelector('#jms-details-modal-root')?.style?.visibility === 'visible') return;
+  closeTagRowExplorer();
+}
+function t_hashCloser() { __t_pushedHistory = false; closeTagRowExplorer(true); }
+function t_popCloser() { __t_pushedHistory = false; closeTagRowExplorer(true); }
+
+async function t_loadMore() {
+  if (!__t_overlay || __t_busy || __t_done) return;
+  __t_busy = true;
+  const overlay = __t_overlay;
+  __t_abort = new AbortController();
+
+  const LIMIT = 60;
+  const { userId } = getSessionInfo();
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(tagRowItemFilter(__t_row))) params.set(key, value);
+  params.set("Recursive", "true");
+  params.set("Fields", COMMON_FIELDS);
+  params.set("EnableUserData", "true");
+  params.set("SortBy", "SortName");
+  params.set("SortOrder", "Ascending");
+  params.set("Limit", String(LIMIT));
+  params.set("StartIndex", String(__t_startIndex));
+  params.set("EnableTotalRecordCount", "true");
+
+  try {
+    const data = await makeApiRequest(`/Users/${encodeURIComponent(userId)}/Items?` + params.toString(), { signal: __t_abort.signal });
+    if (__t_overlay !== overlay) return;
+    const items = Array.isArray(data?.Items) ? data.Items : [];
+    const grid = overlay.querySelector('.ge-grid');
+    const frag = document.createDocumentFragment();
+    for (const it of items) frag.appendChild(createCardFor(it));
+    grid.appendChild(frag);
+    __t_startIndex += items.length;
+
+    const total = Number(data?.TotalRecordCount);
+    const known = Number.isFinite(total) && total >= __t_startIndex ? total : null;
+    if (items.length < LIMIT || (known !== null && __t_startIndex >= known)) {
+      __t_done = true;
+      try { __t_io?.disconnect(); } catch {}
+    }
+    const countEl = overlay.querySelector('.trp-count');
+    if (countEl) countEl.textContent = t_countLabel(known !== null ? known : __t_startIndex, __t_row);
+    overlay.querySelector('.ge-empty').style.display = grid.children.length ? 'none' : '';
+  } catch (e) {
+    if (e?.name !== 'AbortError') console.error("Tag row page fetch error:", e);
+  } finally {
+    __t_busy = false;
+  }
+  // a tall screen can show the whole first page: keep loading while the end marker is still in view
+  try {
+    if (__t_overlay === overlay && !__t_done) {
+      const scroller = overlay.querySelector('.ge-content');
+      const sentinel = overlay.querySelector('.ge-sentinel');
+      if (sentinel.getBoundingClientRect().top < scroller.getBoundingClientRect().bottom + 800) t_loadMore();
+    }
+  } catch {}
+}
+
+export function openTagRowExplorer(row) {
+  if (!row || !Array.isArray(row.tags) || !row.tags.length) return;
+  closeActiveExplorers();
+
+  const labels = getConfig()?.languageLabels || {};
+  __t_row = row;
+  __t_serverId = getSessionInfo()?.serverId || "";
+  __t_startIndex = 0;
+  __t_done = false;
+  __t_isClosing = false;
+  const titleText = String(row.title || row.tags.join(", "));
+  const backText = labels.tagRowPageBack || "Back";
+
+  __t_overlay = document.createElement('div');
+  __t_overlay.className = 'genre-explorer-overlay tag-row-page';
+  __t_overlay.dataset.tagRowId = String(row.id || "");
+  __t_overlay.innerHTML = `
+    <div class="genre-explorer" role="dialog" aria-modal="true" aria-label="${escapeHtml(titleText)}">
+      <div class="ge-header">
+        <button type="button" class="trp-back" aria-label="${escapeHtml(backText)}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
+          <span>${escapeHtml(backText)}</span>
+        </button>
+        <div class="trp-heading">
+          <div class="ge-title">${escapeHtml(titleText)}</div>
+          <div class="trp-count" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="ge-content">
+        <div class="ge-grid" role="list"></div>
+        <div class="ge-empty" style="display:none">${escapeHtml(labels.noResults || "No results found")}</div>
+        <div class="ge-sentinel"></div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(__t_overlay);
+  injectGEPerfStyles();
+  injectTagRowPageStyles();
+  try { __t_overlay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out', fill: 'both' }); } catch {}
+
+  bindExplorerGridDetails(__t_overlay.querySelector('.ge-grid'));
+  __t_overlay.querySelector('.trp-back').addEventListener('click', () => closeTagRowExplorer(), { passive: true });
+  document.addEventListener('keydown', t_escCloser, { passive: true });
+
+  // One history entry, so the browser's (or the phone's) Back closes the page and stays on home.
+  __t_pushedHistory = false;
+  try {
+    history.pushState({ ...(history.state || {}), jmsTagRowPage: String(row.id || "1") }, "");
+    __t_pushedHistory = true;
+  } catch {}
+  window.addEventListener('popstate', t_popCloser, { passive: true });
+  window.addEventListener('hashchange', t_hashCloser, { passive: true });
+
+  const scroller = __t_overlay.querySelector('.ge-content');
+  const onScrollPerf = () => {
+    __scrollActive = true;
+    if (__scrollIdleTimer) clearTimeout(__scrollIdleTimer);
+    __scrollIdleTimer = setTimeout(() => {
+      __scrollActive = false;
+      if (!__hydrationRAF && __hydrationQueue.length) {
+        __hydrationRAF = requestAnimationFrame(flushHydrationFrame);
+      }
+    }, 120);
+  };
+  scroller.addEventListener('scroll', onScrollPerf, { passive: true });
+  __t_overlay.__onScrollPerf = onScrollPerf;
+
+  t_loadMore();
+  __t_io = new IntersectionObserver((ents) => {
+    for (const ent of ents) {
+      if (ent.isIntersecting) t_loadMore();
+    }
+  }, { root: scroller, rootMargin: '800px 0px' });
+  __t_io.observe(__t_overlay.querySelector('.ge-sentinel'));
+  try { __t_overlay.querySelector('.trp-back').focus({ preventScroll: true }); } catch {}
+}
+
+export function closeTagRowExplorer(skipAnimation = false) {
+  if (!__t_overlay || __t_isClosing) return;
+  __t_isClosing = true;
+  const overlay = __t_overlay;
+  try { document.removeEventListener('keydown', t_escCloser); } catch {}
+  try { window.removeEventListener('hashchange', t_hashCloser); } catch {}
+  try { window.removeEventListener('popstate', t_popCloser); } catch {}
+  try { __t_io?.disconnect(); } catch {}
+  __t_io = null;
+  if (__t_abort) { try { __t_abort.abort(); } catch {} __t_abort = null; }
+  // Closed by the Back button or Escape: take our own history entry back off, so Back is not left pointing at it.
+  // Never on the other closes (playback starting, a route change): by then the router may have pushed its own entry,
+  // and going back would leave the page it just opened.
+  if (__t_pushedHistory && !skipAnimation) {
+    __t_pushedHistory = false;
+    try { if (history.state?.jmsTagRowPage) history.back(); } catch {}
+  }
+
+  const cleanup = () => {
+    try {
+      overlay.querySelector('.ge-content')?.removeEventListener('scroll', overlay.__onScrollPerf);
+      overlay.__onScrollPerf = null;
+    } catch {}
+    try { overlay.querySelectorAll('.ge-card').forEach((el) => el.dispatchEvent(new Event('jms:cleanup'))); } catch {}
+    overlay.remove();
+    if (__t_overlay === overlay) {
+      __t_overlay = null;
+      __t_row = null;
+      __t_busy = false;
+      __t_done = false;
+      __t_startIndex = 0;
+      __t_serverId = "";
+    }
+    __t_isClosing = false;
+  };
+
+  if (skipAnimation) { cleanup(); return; }
+  let finished = false;
+  const done = () => { if (finished) return; finished = true; cleanup(); };
+  try {
+    overlay.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-in', fill: 'forwards' }).addEventListener('finish', done, { once: true });
+  } catch {}
+  setTimeout(done, 200);
+}
+
 export function closeGenreExplorer(skipAnimation = false) {
   if (!__overlay) return;
   try { document.removeEventListener('keydown', escCloser); } catch {}
@@ -711,7 +948,7 @@ function renderIntoGrid(items){
 }
 
 function createCardFor(item) {
-  const serverId = __serverId || __p_serverId || "";
+  const serverId = __serverId || __p_serverId || __t_serverId || "";
   const posterUrlHQ = buildPosterUrlHQ(item);
   const posterSetHQ = posterUrlHQ ? buildPosterSrcSet(item) : "";
   const posterUrlLQ = buildPosterUrlLQ(item);

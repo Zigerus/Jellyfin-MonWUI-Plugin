@@ -141,6 +141,19 @@ export function tagRowIncludeTypes(row) {
   return row?.show === "Series" ? ["Series"] : row?.show === "Both" ? ["Movie", "Series"] : ["Movie"];
 }
 
+// Fork Zigerus (4.0.0.101): the one definition of "what is in this row's category", as Jellyfin item-query parameters.
+// The home row and the row's own page (genreExplorer.js openTagRowExplorer) both build their query from it, so the page
+// can never list a different set than the row draws from.
+export function tagRowItemFilter(row) {
+  const filter = {
+    IncludeItemTypes: tagRowIncludeTypes(row).join(","),
+    Tags: (Array.isArray(row?.tags) ? row.tags : []).join("|"),
+  };
+  const genres = Array.isArray(row?.genres) ? row.genres : [];
+  if (genres.length) filter.Genres = genres.join("|");
+  return filter;
+}
+
 // Fisher-Yates with the shared seeded PRNG.
 export function seededShuffle(list, seed) {
   const out = Array.isArray(list) ? list.slice() : [];

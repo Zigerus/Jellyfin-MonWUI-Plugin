@@ -5,6 +5,15 @@ The upstream project by G-grbz was archived on 2026-08-19; this fork keeps it wo
 fixes bugs, closes a security hole and makes the home page lighter. License: GPL-3.0, credits to the
 original authors (G-grbz and contributors) are kept.
 
+## 4.0.0.101 (Zigerus build, Jellyfin 12)
+
+### Changes
+- **A tag row's title opens its own page.** Click (or tap) the title of a tag row on the home page, or the arrow next to it, and a full-screen page lists every film and show in that row's category: the same tags, genres and type the row is built from, A to Z, loaded as you scroll, with a count. The row itself still shows its daily 20 or its top 10. A card opens the details popup as usual. The page's **Back** button, the browser's Back, and Escape all close it and leave you where you were on the home page.
+- **"Mark watched" on Continue Watching cards.** Every card in the Continue Watching rows (movies, series, other libraries) has a **Mark watched** button in its top-left corner. One click marks that title as played, which takes it off Continue Watching here and on every other device, and the row refills from the server. For a series card it marks that episode only. The button is always visible (phones have no hover), and the hover preview no longer opens while the pointer rests on it. There is no undo button: a title marked by mistake comes back to the row once it is played again.
+
+### Fixes
+- A saved Continue Watching (or any other) row list stamped with a time in the future, from a device whose clock was ahead, counted as fresh until that time arrived, so the row never asked the server again. A future stamp now counts as stale.
+
 ## 4.0.0.100 (Zigerus build, Jellyfin 12)
 
 ### Changes
