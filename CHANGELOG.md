@@ -5,6 +5,11 @@ The upstream project by G-grbz was archived on 2026-08-19; this fork keeps it wo
 fixes bugs, closes a security hole and makes the home page lighter. License: GPL-3.0, credits to the
 original authors (G-grbz and contributors) are kept.
 
+## 4.0.0.104 (Zigerus build, Jellyfin 12)
+
+### Fixes
+- The notifications tray no longer flickers open and closed in hover mode. The tray is a full-screen layer, so once open it covers the bell and the browser reports the pointer as having left it; the tray closed, the bell was under the pointer again, and it reopened. It only held where a theme put a bridge strip exactly over the bell. The pointer's position now decides: on the bell, on the tray or in the gap between them keeps it open, whatever the header layout.
+
 ## 4.0.0.103 (Zigerus build, Jellyfin 12)
 
 ### Fixes

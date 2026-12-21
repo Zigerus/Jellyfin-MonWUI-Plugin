@@ -160,24 +160,55 @@ function setupNotifHover() {
   if (btn.__notifHoverBound) return;
   btn.__notifHoverBound = true;
 
+  // Fork Zigerus (4.0.0.104): the tray is a full-screen layer, so once it opens the bell is covered and the browser
+  // reports the pointer as having left the bell. Going by elements alone the tray then closed, the bell was under the
+  // pointer again, it opened, and so on (a flicker) wherever the bell was not under the theme's small bridge strip.
+  // The pointer's position decides instead: on the bell, on the tray, or in the gap between them keeps it open.
+  let lastX = -1, lastY = -1;
+  const track = (ev) => { lastX = ev.clientX; lastY = ev.clientY; };
+  document.addEventListener('mousemove', track, { passive: true, capture: true });
+  const GAP_PAD = 6;
+  const pointerInNotifZone = () => {
+    if (lastX < 0) return false;
+    const b = btn.getBoundingClientRect();
+    const p = panel.getBoundingClientRect();
+    if (!b.width || !p.width) return false;
+    const within = (r) => lastX >= r.left - GAP_PAD && lastX <= r.right + GAP_PAD && lastY >= r.top - GAP_PAD && lastY <= r.bottom + GAP_PAD;
+    if (within(b) || within(p)) return true;
+    // the gap: between the bell's bottom and the tray's top, anywhere from the bell across to the tray
+    const left = Math.min(b.left, p.left) - GAP_PAD, right = Math.max(b.right, p.right) + GAP_PAD;
+    const top = Math.min(b.top, p.top) - GAP_PAD, bottom = Math.max(b.bottom, p.top) + GAP_PAD;
+    return lastX >= left && lastX <= right && lastY >= top && lastY <= bottom;
+  };
+
   const openLater = () => {
     clearHoverTimers();
     __hoverOpenTimer = setTimeout(() => { if (getNotifOpenMode() === 'hover') openModal(); }, HOVER_OPEN_DELAY);
   };
   const closeLater = () => {
     clearHoverTimers();
-    __hoverCloseTimer = setTimeout(() => { closeModal(); }, HOVER_CLOSE_DELAY);
+    __hoverCloseTimer = setTimeout(function tick() {
+      __hoverCloseTimer = null;
+      if (getNotifOpenMode() !== 'hover') return;
+      // still on the bell, the tray or the gap: look again shortly (no element reports leaving a covered bell)
+      if (pointerInNotifZone()) { __hoverCloseTimer = setTimeout(tick, HOVER_CLOSE_DELAY); return; }
+      closeModal();
+    }, HOVER_CLOSE_DELAY);
   };
   const cancelClose = () => {
     if (__hoverCloseTimer) { clearTimeout(__hoverCloseTimer); __hoverCloseTimer = null; }
   };
 
-  btn.addEventListener('mouseenter', () => {
+  btn.addEventListener('mouseenter', (ev) => {
     if (getNotifOpenMode() !== 'hover') return;
+    track(ev);
+    // already open with the pointer back on the bell: nothing to do (and no reopen)
+    if (modal.classList.contains('open')) { cancelClose(); return; }
     openLater();
   });
   const leaveHandler = (ev) => {
     if (getNotifOpenMode() !== 'hover') return;
+    track(ev);
     const to = ev.relatedTarget;
     if (insideNotifArea(to)) {
       cancelClose();
