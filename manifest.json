@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Zigerus/Jellyfin-MonWUI-Plugin/main/img/icon.png",
     "versions": [
       {
+        "version": "4.0.0.102",
+        "changelog": "### Changes\n- The watched button now works like Jellyfin's own tick: a title that is not watched (part way through or untouched) is marked watched, a watched title is marked unwatched. It shows \"Mark unwatched\" with a gold tick on a watched title.\n- The button is also on the cards of the custom (tag) rows and on their category pages. There it turns over in place and the card stays, so a title marked by mistake can be put back. On a series card it marks the whole series, as Jellyfin does.\n- Continue Watching is unchanged: its titles are never already watched, so the button there marks watched and the title leaves the row.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/Zigerus/Jellyfin-MonWUI-Plugin/releases/download/v4.0.0.102/JMSFusion_4.0.0.102_12.0.0.zip",
+        "checksum": "D0C5E6F2E691FDC9B019DE9AEFB1ADA6",
+        "timestamp": "2026-12-21T05:09:25"
+      },
+      {
         "version": "4.0.0.101",
         "changelog": "### Changes\n- **A tag row's title opens its own page.** Click (or tap) the title of a tag row on the home page, or the arrow next to it, and a full-screen page lists every film and show in that row's category: the same tags, genres and type the row is built from, A to Z, loaded as you scroll, with a count. The row itself still shows its daily 20 or its top 10. A card opens the details popup as usual. The page's **Back** button, the browser's Back, and Escape all close it and leave you where you were on the home page.\n- **\"Mark watched\" on Continue Watching cards.** Every card in the Continue Watching rows (movies, series, other libraries) has a **Mark watched** button in its top-left corner. One click marks that title as played, which takes it off Continue Watching here and on every other device, and the row refills from the server. For a series card it marks that episode only. The button is always visible (phones have no hover), and the hover preview no longer opens while the pointer rests on it. There is no undo button: a title marked by mistake comes back to the row once it is played again.\n\n### Fixes\n- A saved Continue Watching (or any other) row list stamped with a time in the future, from a device whose clock was ahead, counted as fresh until that time arrived, so the row never asked the server again. A future stamp now counts as stale.",
         "targetAbi": "12.0.0.0",
