@@ -4110,10 +4110,10 @@ export async function openPreviewModalForItem(itemId, anchorEl, opts = {}) {
     if (e.defaultPrevented) return;
     if (a.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     if (modalIsVisible()) {
-      // Fork Zigerus (4.0.0.105): a row card's link opens the details popup from its own click handler. With the
+      // Fork Zigerus (4.0.0.105): a row or category-page card opens the details popup from its own click handler. With the
       // hover preview showing at the moment of the click, this sent the browser to the title's full page as well,
       // so the popup opened and then the page changed under it. Close the preview and leave the click to the card.
-      if (a.classList.contains('cardLink') && a.closest('.personal-recs-card')) {
+      if (a.closest('.personal-recs-card')) {
         ensureOverlaysClosed();
         return;
       }

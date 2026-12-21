@@ -4756,7 +4756,7 @@ async function fillSectionWithItemsInner({
   if (markWatched) {
     const norm = (id) => String(id || "").replace(/-/g, "").toLowerCase();
     const onUserData = (ev) => {
-      if (!section.isConnected) { window.removeEventListener(USERDATA_CHANGED_EVENT, onUserData); return; }
+      if (!section.isConnected || !isRenderCurrent()) { window.removeEventListener(USERDATA_CHANGED_EVENT, onUserData); return; }
       const id = norm(ev?.detail?.itemId);
       if (!id || typeof ev?.detail?.played !== "boolean") return;
       if (!lastRenderedItems.some((x) => norm(x?.Id) === id)) return;

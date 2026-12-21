@@ -9,9 +9,13 @@ original authors (G-grbz and contributors) are kept.
 
 ### Changes
 - The watched button is off the posters. It is now in the details popup, beside the favorites button, for every title the popup opens for. It works like Jellyfin's own tick: a watched title is marked unwatched, anything else watched, and the resume position is cleared either way. Marking a title from a Continue Watching card's popup takes the card off the row straight away.
+- The Movies and Shows library pages scroll without pages. Jellyfin's own "Library page size" is raised to 2,000 in each browser (through the web client's own setting, so its toolbar follows), which brings a library of up to 2,000 titles in one request; the cards, sorting, filters and letter picker stay Jellyfin's own. In grid view only the rows near the screen are drawn; the rest are hidden and replaced by padding of the same height, so the page keeps its full length and Back returns to the same place. The toolbar shows the total and no arrows while everything fits on one page. Longer lists (Shows > Episodes on a big library) page 2,000 at a time with Jellyfin's own arrows. List view is not windowed. A browser that still holds a page of 100 from before the update shows the full list after the client's one-minute cache runs out.
 
 ### Fixes
 - Clicking a row card while its hover preview was showing opened the details popup and then sent the browser to the title's full page. The preview's link handler now leaves row cards to their own click handler.
+- The row card fix above also covers the cards on a custom row's category page.
+- The settings window's `:has()` style rules made the browser restyle the whole page after every change anywhere on it (a poster arriving counts). They are now switched off while no settings window is on screen and restored when one opens. Measured on a long library page this was most of the scrolling cost.
+- A page froze for minutes when a long list grew in place (2,900 cards appended one at a time: 262 s, now 8 s). The feature-CSS observer searched the whole list once per appended card; it now searches each changed container once per batch.
 
 ## 4.0.0.104 (Zigerus build, Jellyfin 12)
 

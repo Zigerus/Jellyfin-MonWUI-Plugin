@@ -28,6 +28,7 @@ import { resolveSliderAssetHref } from "./modules/assetLinks.js";
 import { withServer } from "./modules/jfUrl.js";
 import { initUserProfileAvatarPicker } from "./modules/avatarPicker.js";
 import { startBackgroundCollectionIndexer, getBackgroundCollectionIndexerStatus } from "./modules/collectionIndexer.js";
+import { initLibraryEndlessScroll } from "./modules/libraryEndlessScroll.js";
 import { initProfileChooser, syncProfileChooserHeaderButtonVisibility } from "./modules/profileChooser.js";
 import { waitForNativeHomeSectionStability, waitForVisibleHomeSections } from "./modules/homeSectionNative.js";
 import { installHomeSectionOrder } from "./modules/homeSectionOrder.js";
@@ -36,6 +37,9 @@ import { installSliderLayouts, readSliderLayout } from "./modules/sliderLayouts.
 import { applyLayoutTuning } from "./modules/layoutTuning.js";
 import { prefetchLocalTrailer } from "./modules/utils.js";
 import "./modules/studioGroupShim.js";
+
+// Fork Zigerus (4.0.0.105): library pages scroll without pages (see the module).
+try { initLibraryEndlessScroll(); } catch (e) { console.warn("initLibraryEndlessScroll failed:", e); }
 export { loadCSS } from "./modules/playerStyles.js";
 export { waitForAnyVisible };
 // Fork ParticularFlix 3.8.2.25: igual ao requestIdleCallback original, mas avisa no console quando uma tarefa
@@ -278,8 +282,15 @@ function mutationsTouchSelectors(mutations, selectors = "") {
   const selectorText = Array.isArray(selectors) ? selectors.join(",") : String(selectors || "");
   if (!Array.isArray(mutations) || !selectorText) return false;
 
+  // Fork Zigerus (4.0.0.105): one batch can hold thousands of records for the same target (the library grid growing
+  // from a cached page of 100 to the whole library appends each card separately). Searching that target's whole
+  // subtree once per record froze the page for minutes (profiled: 254 s for 2,900 cards); once per batch is enough.
+  const seenTargets = new Set();
   for (const mutation of mutations) {
-    if (nodeTouchesSelectors(mutation.target, selectorText)) return true;
+    if (!seenTargets.has(mutation.target)) {
+      seenTargets.add(mutation.target);
+      if (nodeTouchesSelectors(mutation.target, selectorText)) return true;
+    }
 
     const addedNodes = Array.from(mutation.addedNodes || []);
     for (const node of addedNodes) {
