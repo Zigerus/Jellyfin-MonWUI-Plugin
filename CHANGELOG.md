@@ -5,6 +5,13 @@ The upstream project by G-grbz was archived on 2026-08-19; this fork keeps it wo
 fixes bugs, closes a security hole and makes the home page lighter. License: GPL-3.0, credits to the
 original authors (G-grbz and contributors) are kept.
 
+## 4.0.0.102 (Zigerus build, Jellyfin 12)
+
+### Changes
+- The watched button now works like Jellyfin's own tick: a title that is not watched (part way through or untouched) is marked watched, a watched title is marked unwatched. It shows "Mark unwatched" with a gold tick on a watched title.
+- The button is also on the cards of the custom (tag) rows and on their category pages. There it turns over in place and the card stays, so a title marked by mistake can be put back. On a series card it marks the whole series, as Jellyfin does.
+- Continue Watching is unchanged: its titles are never already watched, so the button there marks watched and the title leaves the row.
+
 ## 4.0.0.101 (Zigerus build, Jellyfin 12)
 
 ### Changes

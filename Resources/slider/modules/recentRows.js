@@ -3326,6 +3326,14 @@ function queueEnterAnimation(el) {
 // played again after that (here or on another device) has a later "last played" and shows again: the home page can
 // stay open for days.
 const MARKED_WATCHED_IDS = new Map();
+// Fork Zigerus (4.0.0.102): what each button last set in this page session, so a card redrawn from a saved list
+// starts from that and not from the list's older copy.
+const PLAYED_SET_HERE = new Map();
+const normPlayedId = (id) => String(id || "").replace(/-/g, "").toLowerCase();
+function playedStateOf(item) {
+  const id = normPlayedId(item?.Id);
+  return PLAYED_SET_HERE.has(id) ? PLAYED_SET_HERE.get(id) : item?.UserData?.Played === true;
+}
 
 function isMarkedWatchedThisSession(item) {
   const id = String(item?.Id || "").replace(/-/g, "").toLowerCase();
@@ -3333,31 +3341,46 @@ function isMarkedWatchedThisSession(item) {
   return !(getLastPlayedTs(item) > MARKED_WATCHED_IDS.get(id));
 }
 
-async function markItemWatched(itemId) {
+// Fork Zigerus (4.0.0.102): the button works like Jellyfin's own tick. A title already watched (being watched again)
+// is marked unwatched; anything else is marked watched. Both are Jellyfin's own calls and both clear the resume
+// position, so the title leaves Continue Watching either way.
+async function markItemWatched(itemId, wasPlayed = false) {
   const id = String(itemId || "").trim();
   if (!id) throw new Error("markItemWatched: no item id");
   const { userId } = getSessionInfo();
-  // Jellyfin's own "mark played": sets Played and clears the resume position. (A bare UserData { Played: true } leaves
-  // the position in place.) The response is the item's new user data; a failure throws and nothing is hidden.
-  const result = await makeApiRequest(`/UserPlayedItems/${encodeURIComponent(id)}?userId=${encodeURIComponent(userId)}`, { method: "POST" });
-  // the server stamps the mark as the title's "last played"; without it, this device's clock plus a minute of slack
-  const stamped = Date.parse(result?.LastPlayedDate || "");
-  MARKED_WATCHED_IDS.set(id.replace(/-/g, "").toLowerCase(), Number.isFinite(stamped) ? stamped : Date.now() + 60_000);
-  // MonWUI's own saved copies (slider, watchlist) learn it the usual way; the title is already played if this fails.
-  try { await updatePlayedStatus(id, true); } catch (e) { console.warn("recentRows: local played update failed:", e); }
+  const nowPlayed = !wasPlayed;
+  // A bare UserData { Played } leaves the resume position in place; these two do not. The response is the item's new
+  // user data; a failure throws and nothing is hidden.
+  const result = await makeApiRequest(`/UserPlayedItems/${encodeURIComponent(id)}?userId=${encodeURIComponent(userId)}`, { method: nowPlayed ? "POST" : "DELETE" });
+  if (!(Number(result?.PlaybackPositionTicks) > 0)) {
+    // the server stamps a mark as the title's "last played"; without it, this device's clock plus a minute of slack
+    const stamped = Date.parse(result?.LastPlayedDate || "");
+    MARKED_WATCHED_IDS.set(id.replace(/-/g, "").toLowerCase(), Number.isFinite(stamped) ? stamped : Date.now() + 60_000);
+  }
+  PLAYED_SET_HERE.set(normPlayedId(id), nowPlayed);
+  // MonWUI's own saved copies (slider, watchlist) learn it the usual way; the server already has it if this fails.
+  try { await updatePlayedStatus(id, nowPlayed); } catch (e) { console.warn("recentRows: local played update failed:", e); }
 }
 
-function buildMarkWatchedButton(itemId, onMarkWatched, extraClass = "") {
+function buildMarkWatchedButton(itemId, onMarkWatched, extraClass = "", wasPlayed = false) {
   const labels = config.languageLabels || {};
-  const text = labels.markWatched || "Mark watched";
+  let played = wasPlayed === true;
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = `rr-mark-watched${extraClass ? ` ${extraClass}` : ""}`;
-  btn.title = labels.markWatchedTitle || "Mark as watched and take it off Continue Watching";
-  btn.setAttribute("aria-label", btn.title);
   btn.innerHTML =
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5L19.5 7"/></svg>` +
-    `<span class="rr-mark-watched-text">${escapeHtml(text)}</span>`;
+    `<span class="rr-mark-watched-text"></span>`;
+  const textEl = btn.querySelector(".rr-mark-watched-text");
+  // like Jellyfin's own tick: a watched title offers "Mark unwatched", anything else "Mark watched"
+  const showState = () => {
+    btn.classList.toggle("is-played", played);
+    btn.setAttribute("aria-pressed", played ? "true" : "false");
+    btn.title = played ? (labels.markUnwatchedTitle || "Mark as unwatched") : (labels.markWatchedTitle || "Mark as watched");
+    btn.setAttribute("aria-label", btn.title);
+    textEl.textContent = played ? (labels.markUnwatched || "Mark unwatched") : (labels.markWatched || "Mark watched");
+  };
+  showState();
   const swallow = (e) => { try { e.stopPropagation(); } catch {} };
   // the card under it opens the details popup on click, plays on double click and previews on hover
   for (const type of ["dblclick", "pointerdown", "mousedown", "touchstart", "keydown"]) {
@@ -3386,17 +3409,23 @@ function buildMarkWatchedButton(itemId, onMarkWatched, extraClass = "") {
     btn.disabled = true;
     btn.classList.add("is-busy");
     try {
-      await onMarkWatched(itemId, btn);
+      await onMarkWatched(itemId, played);
+      // on Continue Watching the row has been redrawn without this card; anywhere else the button turns over
+      played = !played;
+      btn.classList.remove("is-busy");
+      showState();
+      btn.disabled = false;
     } catch (err) {
-      console.warn("recentRows: mark watched failed:", err);
-      const textEl = btn.querySelector(".rr-mark-watched-text");
+      console.warn("recentRows: played toggle failed:", err);
       btn.classList.remove("is-busy");
       btn.classList.add("is-failed");
-      if (textEl) textEl.textContent = labels.markWatchedFailed || "Could not mark it as watched";
+      textEl.textContent = played
+        ? (labels.markUnwatchedFailed || "Could not mark it as unwatched")
+        : (labels.markWatchedFailed || "Could not mark it as watched");
       setTimeout(() => {
         if (!btn.isConnected) return;
         btn.classList.remove("is-failed");
-        if (textEl) textEl.textContent = text;
+        showState();
         btn.disabled = false;
       }, 4000);
     }
@@ -3635,7 +3664,7 @@ function createRecommendationCard(item, serverId, {
   // Fork Zigerus (4.0.0.101): outside the link, so a click on it is never a click on the card.
   if (itemId && typeof onMarkWatched === "function") {
     card.classList.add("has-mark-watched");
-    card.querySelector(".cardBox")?.appendChild(buildMarkWatchedButton(itemId, onMarkWatched));
+    card.querySelector(".cardBox")?.appendChild(buildMarkWatchedButton(itemId, onMarkWatched, "", playedStateOf(item)));
   }
 
   const cardLink = card.querySelector(".cardLink");
@@ -3983,7 +4012,7 @@ async function createRowHeroCard(item, serverId, labelText, { showProgress = fal
   // Fork Zigerus (4.0.0.101): the row's big card is its most recent title, so it gets the Watched button too.
   if (itemId && typeof onMarkWatched === "function") {
     hero.classList.add("has-mark-watched");
-    hero.querySelector(".dir-row-hero-meta-container")?.appendChild(buildMarkWatchedButton(itemId, onMarkWatched, "rr-mark-watched--hero"));
+    hero.querySelector(".dir-row-hero-meta-container")?.appendChild(buildMarkWatchedButton(itemId, onMarkWatched, "rr-mark-watched--hero", playedStateOf(item)));
   }
   hero.tabIndex = 0;
   hero.addEventListener("keydown", (e) => {
@@ -4627,6 +4656,7 @@ async function fillSectionWithItemsInner({
   tagRowId = "",
   afterRowHtml = "",
   markWatched = false,
+  playedToggle = false,
 }) {
   const { section, row, heroHost, scrollWrap } = buildSectionSkeleton({
     titleText,
@@ -4701,7 +4731,9 @@ async function fillSectionWithItemsInner({
   };
 
   let lastRenderedItems = [];
-  const handleMarkWatched = markWatched ? (itemId) => handleMarkWatchedInner(itemId) : null;
+  const handleMarkWatched = markWatched ? (itemId, wasPlayed) => handleMarkWatchedInner(itemId, wasPlayed)
+    // Fork Zigerus (4.0.0.102): on a custom row the same button turns over in place and the card stays
+    : (playedToggle ? (itemId, wasPlayed) => markItemWatched(itemId, wasPlayed) : null);
 
   const renderResolvedItems = async (sourceItems, { aboveFoldLimit = 2, instant = false } = {}) => {
     stopProgressiveRender();
@@ -4817,8 +4849,8 @@ async function fillSectionWithItemsInner({
   // Fork Zigerus (4.0.0.101): after "Watched" the row asks the server again. The title is no longer resumable, so the
   // answer leaves it out, brings in the next one and rewrites the row's saved list; if that request fails, the row is
   // redrawn from what it last showed, minus the title.
-  async function handleMarkWatchedInner(itemId) {
-    await markItemWatched(itemId);
+  async function handleMarkWatchedInner(itemId, wasPlayed = false) {
+    await markItemWatched(itemId, wasPlayed);
     if (!isRenderCurrent()) return;
     let items = null;
     try { items = await fetcher(); } catch (e) { console.warn("recentRows: refresh after watched failed:", e); }
@@ -5398,10 +5430,13 @@ async function initAndRender({ sectionKey = "recentRows", mountState = null } = 
       cardVariant: byRating ? "top10" : "default",
       deferNetworkRender: false,
       tagRowId: tagRow.id,
+      playedToggle: true,
       // Fork Zigerus (4.0.0.101): the row's title opens a page of everything in the row's category.
       onSeeAll: () => {
         import("./genreExplorer.js")
-          .then((mod) => mod.openTagRowExplorer(tagRow))
+          .then((mod) => mod.openTagRowExplorer(tagRow, {
+            playedButton: (item) => buildMarkWatchedButton(item?.Id, (itemId, wasPlayed) => markItemWatched(itemId, wasPlayed), "", playedStateOf(item))
+          }))
           .catch((err) => console.error("recentRows: tag row page failed to open:", err));
       },
       fetcher: Object.assign(

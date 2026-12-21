@@ -594,6 +594,8 @@ let __t_startIndex = 0;
 let __t_serverId = "";
 let __t_io = null;
 let __t_row = null;
+// Fork Zigerus (4.0.0.102): the home rows hand over their watched/unwatched button, one per card
+let __t_playedButton = null;
 let __t_isClosing = false;
 let __t_pushedHistory = false;
 
@@ -666,7 +668,16 @@ async function t_loadMore() {
     const items = Array.isArray(data?.Items) ? data.Items : [];
     const grid = overlay.querySelector('.ge-grid');
     const frag = document.createDocumentFragment();
-    for (const it of items) frag.appendChild(createCardFor(it));
+    for (const it of items) {
+      const card = createCardFor(it);
+      if (__t_playedButton) {
+        try {
+          card.classList.add("has-mark-watched");
+          card.querySelector(".cardBox")?.appendChild(__t_playedButton(it));
+        } catch (e) { console.warn("tag row page: played button failed:", e); }
+      }
+      frag.appendChild(card);
+    }
     grid.appendChild(frag);
     __t_startIndex += items.length;
 
@@ -694,9 +705,10 @@ async function t_loadMore() {
   } catch {}
 }
 
-export function openTagRowExplorer(row) {
+export function openTagRowExplorer(row, { playedButton = null } = {}) {
   if (!row || !Array.isArray(row.tags) || !row.tags.length) return;
   closeActiveExplorers();
+  __t_playedButton = typeof playedButton === "function" ? playedButton : null;
 
   const labels = getConfig()?.languageLabels || {};
   __t_row = row;
