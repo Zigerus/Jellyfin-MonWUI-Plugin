@@ -5,6 +5,14 @@ The upstream project by G-grbz was archived on 2026-08-19; this fork keeps it wo
 fixes bugs, closes a security hole and makes the home page lighter. License: GPL-3.0, credits to the
 original authors (G-grbz and contributors) are kept.
 
+## 4.0.0.105 (Zigerus build, Jellyfin 12)
+
+### Changes
+- The watched button is off the posters. It is now in the details popup, beside the favorites button, for every title the popup opens for. It works like Jellyfin's own tick: a watched title is marked unwatched, anything else watched, and the resume position is cleared either way. Marking a title from a Continue Watching card's popup takes the card off the row straight away.
+
+### Fixes
+- Clicking a row card while its hover preview was showing opened the details popup and then sent the browser to the title's full page. The preview's link handler now leaves row cards to their own click handler.
+
 ## 4.0.0.104 (Zigerus build, Jellyfin 12)
 
 ### Fixes

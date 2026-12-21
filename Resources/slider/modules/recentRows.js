@@ -1,4 +1,4 @@
-import { getSessionInfo, makeApiRequest, playNow, waitForAuthReadyStrict, getCachedUserTopGenres, updatePlayedStatus } from "../../Plugins/JMSFusion/runtime/api.js";
+import { getSessionInfo, makeApiRequest, playNow, waitForAuthReadyStrict, getCachedUserTopGenres, USERDATA_CHANGED_EVENT } from "../../Plugins/JMSFusion/runtime/api.js";
 import { getConfig, getHomeSectionsRuntimeConfig, getManagedHomeSectionRuntimeOrder, COLLECTION_NEXT_WINDOWS, normalizeCollectionNextWindow } from "./config.js";
 import { getLanguageLabels } from "../language/index.js";
 import { attachMiniPosterHover } from "./studioHubsUtils.js";
@@ -1489,7 +1489,6 @@ function attachHoverTrailer(cardEl, itemLike) {
       if (!isTouch) {
         if (!cardEl.isConnected || !cardEl.matches(":hover")) return;
         // Fork Zigerus (4.0.0.101): not while the pointer is on the card's Watched button
-        if (cardEl.querySelector(".rr-mark-watched:hover")) return;
       }
       try { window.dispatchEvent(new Event("closeAllMiniPopovers")); } catch {}
 
@@ -3326,111 +3325,10 @@ function queueEnterAnimation(el) {
 // played again after that (here or on another device) has a later "last played" and shows again: the home page can
 // stay open for days.
 const MARKED_WATCHED_IDS = new Map();
-// Fork Zigerus (4.0.0.102): what each button last set in this page session, so a card redrawn from a saved list
-// starts from that and not from the list's older copy.
-const PLAYED_SET_HERE = new Map();
-const normPlayedId = (id) => String(id || "").replace(/-/g, "").toLowerCase();
-function playedStateOf(item) {
-  const id = normPlayedId(item?.Id);
-  return PLAYED_SET_HERE.has(id) ? PLAYED_SET_HERE.get(id) : item?.UserData?.Played === true;
-}
-
 function isMarkedWatchedThisSession(item) {
   const id = String(item?.Id || "").replace(/-/g, "").toLowerCase();
   if (!id || !MARKED_WATCHED_IDS.has(id)) return false;
   return !(getLastPlayedTs(item) > MARKED_WATCHED_IDS.get(id));
-}
-
-// Fork Zigerus (4.0.0.102): the button works like Jellyfin's own tick. A title already watched (being watched again)
-// is marked unwatched; anything else is marked watched. Both are Jellyfin's own calls and both clear the resume
-// position, so the title leaves Continue Watching either way.
-async function markItemWatched(itemId, wasPlayed = false) {
-  const id = String(itemId || "").trim();
-  if (!id) throw new Error("markItemWatched: no item id");
-  const { userId } = getSessionInfo();
-  const nowPlayed = !wasPlayed;
-  // A bare UserData { Played } leaves the resume position in place; these two do not. The response is the item's new
-  // user data; a failure throws and nothing is hidden.
-  const result = await makeApiRequest(`/UserPlayedItems/${encodeURIComponent(id)}?userId=${encodeURIComponent(userId)}`, { method: nowPlayed ? "POST" : "DELETE" });
-  if (!(Number(result?.PlaybackPositionTicks) > 0)) {
-    // the server stamps a mark as the title's "last played"; without it, this device's clock plus a minute of slack
-    const stamped = Date.parse(result?.LastPlayedDate || "");
-    MARKED_WATCHED_IDS.set(id.replace(/-/g, "").toLowerCase(), Number.isFinite(stamped) ? stamped : Date.now() + 60_000);
-  }
-  PLAYED_SET_HERE.set(normPlayedId(id), nowPlayed);
-  // MonWUI's own saved copies (slider, watchlist) learn it the usual way; the server already has it if this fails.
-  try { await updatePlayedStatus(id, nowPlayed); } catch (e) { console.warn("recentRows: local played update failed:", e); }
-}
-
-function buildMarkWatchedButton(itemId, onMarkWatched, extraClass = "", wasPlayed = false) {
-  const labels = config.languageLabels || {};
-  let played = wasPlayed === true;
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = `rr-mark-watched${extraClass ? ` ${extraClass}` : ""}`;
-  btn.innerHTML =
-    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5L19.5 7"/></svg>` +
-    `<span class="rr-mark-watched-text"></span>`;
-  const textEl = btn.querySelector(".rr-mark-watched-text");
-  // like Jellyfin's own tick: a watched title offers "Mark unwatched", anything else "Mark watched"
-  const showState = () => {
-    btn.classList.toggle("is-played", played);
-    btn.setAttribute("aria-pressed", played ? "true" : "false");
-    btn.title = played ? (labels.markUnwatchedTitle || "Mark as unwatched") : (labels.markWatchedTitle || "Mark as watched");
-    btn.setAttribute("aria-label", btn.title);
-    textEl.textContent = played ? (labels.markUnwatched || "Mark unwatched") : (labels.markWatched || "Mark watched");
-  };
-  showState();
-  const swallow = (e) => { try { e.stopPropagation(); } catch {} };
-  // the card under it opens the details popup on click, plays on double click and previews on hover
-  for (const type of ["dblclick", "pointerdown", "mousedown", "touchstart", "keydown"]) {
-    btn.addEventListener(type, swallow, { passive: true });
-  }
-  // While the pointer is on the button the card's hover preview stays away (it would open on top of the button);
-  // moving from the button onto the card starts the preview's wait again.
-  const cardPreview = () => {
-    const cardEl = btn.closest(".personal-recs-card");
-    return { cardEl, bound: cardEl ? __boundPreview.get(cardEl) : null };
-  };
-  btn.addEventListener("pointerenter", (e) => {
-    if (e.pointerType === "touch") return;
-    try { cardPreview().bound?.onLeave?.({ pointerType: "mouse", relatedTarget: null }); } catch {}
-  }, { passive: true });
-  btn.addEventListener("pointerleave", (e) => {
-    if (e.pointerType === "touch") return;
-    const { cardEl, bound } = cardPreview();
-    if (cardEl && e.relatedTarget && cardEl.contains(e.relatedTarget)) {
-      try { __cooldownUntil.set(cardEl, 0); bound?.onEnter?.(e); } catch {}
-    }
-  }, { passive: true });
-  btn.addEventListener("click", async (e) => {
-    try { e.preventDefault(); e.stopPropagation(); } catch {}
-    if (btn.disabled) return;
-    btn.disabled = true;
-    btn.classList.add("is-busy");
-    try {
-      await onMarkWatched(itemId, played);
-      // on Continue Watching the row has been redrawn without this card; anywhere else the button turns over
-      played = !played;
-      btn.classList.remove("is-busy");
-      showState();
-      btn.disabled = false;
-    } catch (err) {
-      console.warn("recentRows: played toggle failed:", err);
-      btn.classList.remove("is-busy");
-      btn.classList.add("is-failed");
-      textEl.textContent = played
-        ? (labels.markUnwatchedFailed || "Could not mark it as unwatched")
-        : (labels.markWatchedFailed || "Could not mark it as watched");
-      setTimeout(() => {
-        if (!btn.isConnected) return;
-        btn.classList.remove("is-failed");
-        showState();
-        btn.disabled = false;
-      }, 4000);
-    }
-  }, { passive: false });
-  return btn;
 }
 
 function createRecommendationCard(item, serverId, {
@@ -3438,8 +3336,7 @@ function createRecommendationCard(item, serverId, {
   showProgress = false,
   variant = "default",
   rank = null,
-  noEnter = false,
-  onMarkWatched = null
+  noEnter = false
 } = {}) {
   const { itemId, itemName } = primeItemIdentity(item);
   const card = document.createElement("div");
@@ -3661,11 +3558,7 @@ function createRecommendationCard(item, serverId, {
     img.setAttribute("sizes", IS_MOBILE ? sizesMobile : sizesDesk);
   } catch {}
 
-  // Fork Zigerus (4.0.0.101): outside the link, so a click on it is never a click on the card.
-  if (itemId && typeof onMarkWatched === "function") {
-    card.classList.add("has-mark-watched");
-    card.querySelector(".cardBox")?.appendChild(buildMarkWatchedButton(itemId, onMarkWatched, "", playedStateOf(item)));
-  }
+
 
   const cardLink = card.querySelector(".cardLink");
   if (cardLink) {
@@ -3882,7 +3775,7 @@ async function resolveHeroPreviewItemId(item) {
   return itemId;
 }
 
-async function createRowHeroCard(item, serverId, labelText, { showProgress = false, onMarkWatched = null } = {}) {
+async function createRowHeroCard(item, serverId, labelText, { showProgress = false } = {}) {
   const { itemId } = primeItemIdentity(item);
   const hero = document.createElement("div");
   hero.className = "dir-row-hero";
@@ -4009,11 +3902,6 @@ async function createRowHeroCard(item, serverId, labelText, { showProgress = fal
   };
 
   hero.addEventListener("click", openDetails);
-  // Fork Zigerus (4.0.0.101): the row's big card is its most recent title, so it gets the Watched button too.
-  if (itemId && typeof onMarkWatched === "function") {
-    hero.classList.add("has-mark-watched");
-    hero.querySelector(".dir-row-hero-meta-container")?.appendChild(buildMarkWatchedButton(itemId, onMarkWatched, "rr-mark-watched--hero", playedStateOf(item)));
-  }
   hero.tabIndex = 0;
   hero.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") openDetails(e);
@@ -4656,7 +4544,6 @@ async function fillSectionWithItemsInner({
   tagRowId = "",
   afterRowHtml = "",
   markWatched = false,
-  playedToggle = false,
 }) {
   const { section, row, heroHost, scrollWrap } = buildSectionSkeleton({
     titleText,
@@ -4731,9 +4618,6 @@ async function fillSectionWithItemsInner({
   };
 
   let lastRenderedItems = [];
-  const handleMarkWatched = markWatched ? (itemId, wasPlayed) => handleMarkWatchedInner(itemId, wasPlayed)
-    // Fork Zigerus (4.0.0.102): on a custom row the same button turns over in place and the card stays
-    : (playedToggle ? (itemId, wasPlayed) => markItemWatched(itemId, wasPlayed) : null);
 
   const renderResolvedItems = async (sourceItems, { aboveFoldLimit = 2, instant = false } = {}) => {
     stopProgressiveRender();
@@ -4774,7 +4658,7 @@ async function fillSectionWithItemsInner({
       heroHost.innerHTML = "";
       heroHost.__jmsHeroId = null;
       if (useHero && best) {
-        const hero = await createRowHeroCard(best, STATE.serverId, heroLabel, { showProgress, onMarkWatched: handleMarkWatched });
+        const hero = await createRowHeroCard(best, STATE.serverId, heroLabel, { showProgress });
         if (!isPassCurrent()) return false;
         heroHost.appendChild(hero);
         heroHost.__jmsHeroId = best.Id;
@@ -4820,8 +4704,7 @@ async function fillSectionWithItemsInner({
           showProgress,
           variant: cardVariant,
           rank: cardVariant === "top10" ? (index + 1) : null,
-          noEnter: instant,
-          onMarkWatched: handleMarkWatched
+          noEnter: instant
         }),
         onAppend: () => {
           if (!scrollerReady) {
@@ -4849,8 +4732,7 @@ async function fillSectionWithItemsInner({
   // Fork Zigerus (4.0.0.101): after "Watched" the row asks the server again. The title is no longer resumable, so the
   // answer leaves it out, brings in the next one and rewrites the row's saved list; if that request fails, the row is
   // redrawn from what it last showed, minus the title.
-  async function handleMarkWatchedInner(itemId, wasPlayed = false) {
-    await markItemWatched(itemId, wasPlayed);
+  async function handleMarkWatchedInner() {
     if (!isRenderCurrent()) return;
     let items = null;
     try { items = await fetcher(); } catch (e) { console.warn("recentRows: refresh after watched failed:", e); }
@@ -4867,6 +4749,21 @@ async function fillSectionWithItemsInner({
     if (scrollLeft > 0 && isRenderCurrent()) {
       try { row.scrollLeft = Math.min(scrollLeft, Math.max(0, row.scrollWidth - row.clientWidth)); row.dispatchEvent(new Event("scroll")); } catch {}
     }
+  }
+
+  // Fork Zigerus (4.0.0.105): the watched button lives in the details popup. When a title on this Continue Watching
+  // row is marked there (watched or unwatched: both clear the resume position), it leaves the row at once.
+  if (markWatched) {
+    const norm = (id) => String(id || "").replace(/-/g, "").toLowerCase();
+    const onUserData = (ev) => {
+      if (!section.isConnected) { window.removeEventListener(USERDATA_CHANGED_EVENT, onUserData); return; }
+      const id = norm(ev?.detail?.itemId);
+      if (!id || typeof ev?.detail?.played !== "boolean") return;
+      if (!lastRenderedItems.some((x) => norm(x?.Id) === id)) return;
+      MARKED_WATCHED_IDS.set(id, Date.now() + 60_000);
+      handleMarkWatchedInner().catch((e) => console.warn("recentRows: row refresh after a played change failed:", e));
+    };
+    window.addEventListener(USERDATA_CHANGED_EVENT, onUserData);
   }
 
   let cachedItems = [];
@@ -5430,13 +5327,10 @@ async function initAndRender({ sectionKey = "recentRows", mountState = null } = 
       cardVariant: byRating ? "top10" : "default",
       deferNetworkRender: false,
       tagRowId: tagRow.id,
-      playedToggle: true,
       // Fork Zigerus (4.0.0.101): the row's title opens a page of everything in the row's category.
       onSeeAll: () => {
         import("./genreExplorer.js")
-          .then((mod) => mod.openTagRowExplorer(tagRow, {
-            playedButton: (item) => buildMarkWatchedButton(item?.Id, (itemId, wasPlayed) => markItemWatched(itemId, wasPlayed), "", playedStateOf(item))
-          }))
+          .then((mod) => mod.openTagRowExplorer(tagRow))
           .catch((err) => console.error("recentRows: tag row page failed to open:", err));
       },
       fetcher: Object.assign(

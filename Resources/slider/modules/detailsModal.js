@@ -1,4 +1,4 @@
-import { makeApiRequest, fetchItemDetailsFull, getDetailsUrl, playNow, fetchLocalTrailers, pickBestLocalTrailer, getVideoStreamUrl, updateFavoriteStatus, getEmbyHeaders, getSessionInfo } from "../../Plugins/JMSFusion/runtime/api.js";
+import { makeApiRequest, fetchItemDetailsFull, getDetailsUrl, playNow, fetchLocalTrailers, pickBestLocalTrailer, getVideoStreamUrl, updateFavoriteStatus, updatePlayedStatus, getEmbyHeaders, getSessionInfo } from "../../Plugins/JMSFusion/runtime/api.js";
 import { withServer } from "./jfUrl.js";
 import { getPageOverflowElement } from "./pageScrollLock.js";
 import { getConfig, getDetailsModalRuntimeConfig } from "./config.js";
@@ -4631,6 +4631,9 @@ wireMiniCardDelegation();
       <button type="button" class="jmsdm-btn jmsdm-addplaylist" aria-haspopup="menu" aria-expanded="false">
         ${icon("M14 10H3v2h11v-2zm0-4H3v2h11V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM3 16h7v-2H3v2z")} ${label("addToPlaylistLabel", "Add to playlist")}
       </button>
+      <button type="button" class="jmsdm-btn jmsdm-watched${baseItem?.UserData?.Played === true ? " active" : ""}" aria-pressed="${baseItem?.UserData?.Played === true ? "true" : "false"}">
+        ${icon("M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z")} ${baseItem?.UserData?.Played === true ? label("markUnwatched", "Mark unwatched") : label("markWatched", "Mark watched")}
+      </button>
       <button class="jmsdm-btn jmsdm-fav" aria-pressed="${isFavorite ? "true" : "false"}">
         ${icon(isFavorite ? "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" : "M12.1 18.55l-.1.1-.11-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5 18.5 5 20 6.5 20 8.5c0 2.89-3.14 5.74-7.9 10.05z")}
         ${getWatchlistButtonText(baseItem, isFavorite)}
@@ -4754,6 +4757,7 @@ wireMiniCardDelegation();
   const openBtn = root.querySelector(".jmsdm-openpage");
   const externalBtn = root.querySelector(".jmsdm-external");
   const favBtn  = root.querySelector(".jmsdm-fav");
+  const watchedBtn = root.querySelector(".jmsdm-watched");
   const shareBtn = root.querySelector(".jmsdm-share");
   const watchlistBtn = root.querySelector(".jmsdm-watchlist-open");
   const addPlaylistBtn = root.querySelector(".jmsdm-addplaylist");
@@ -4775,6 +4779,43 @@ wireMiniCardDelegation();
         })
         .catch(() => {});
     }
+  }
+
+  // Fork Zigerus (4.0.0.105): the watched button, moved here from the posters. It works like Jellyfin's own tick:
+  // a watched title is marked unwatched, anything else watched. It acts on the title the popup was opened for
+  // (an episode's popup marks that episode, a series' popup the whole series). Both calls clear the resume position.
+  let isPlayed = baseItem?.UserData?.Played === true;
+  const TICK = "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
+  const updateWatchedUi = () => {
+    if (!watchedBtn) return;
+    watchedBtn.setAttribute("aria-pressed", isPlayed ? "true" : "false");
+    watchedBtn.classList.toggle("active", isPlayed);
+    watchedBtn.title = isPlayed ? label("markUnwatchedTitle", "Mark as unwatched") : label("markWatchedTitle", "Mark as watched");
+    watchedBtn.innerHTML = `${icon(TICK)} ${isPlayed ? label("markUnwatched", "Mark unwatched") : label("markWatched", "Mark watched")}`;
+  };
+  updateWatchedUi();
+  if (watchedBtn) {
+    addEventListener(watchedBtn, "click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (watchedBtn.disabled) return;
+      watchedBtn.disabled = true;
+      const next = !isPlayed;
+      try {
+        const { userId } = getSessionInfo();
+        await makeApiRequest(`/UserPlayedItems/${encodeURIComponent(baseItem.Id)}?userId=${encodeURIComponent(userId)}`, { method: next ? "POST" : "DELETE" });
+        isPlayed = next;
+        try { if (baseItem?.UserData) { baseItem.UserData.Played = next; baseItem.UserData.PlaybackPositionTicks = 0; } } catch {}
+        updateWatchedUi();
+        // MonWUI's saved copies and the home rows learn it from here (Continue Watching drops the title)
+        try { await updatePlayedStatus(baseItem.Id, next); } catch (err) { console.warn("detailsModal: local played update failed:", err); }
+      } catch (err) {
+        console.warn("detailsModal: played toggle failed:", err);
+        window.showMessage?.(next ? label("markWatchedFailed", "Could not mark it as watched") : label("markUnwatchedFailed", "Could not mark it as unwatched"), "error");
+      } finally {
+        if (watchedBtn.isConnected) watchedBtn.disabled = false;
+      }
+    });
   }
 
   const updateFavUi = () => {

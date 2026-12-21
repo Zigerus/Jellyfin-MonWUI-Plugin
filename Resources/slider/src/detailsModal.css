@@ -31,3 +31,5 @@
 .jmsdm-plnew-input:focus{border-color:var(--monwui-border-strong);outline:none}
 .jmsdm-plnew-create{background:var(--monwui-primary-gradient);border:0;border-radius:var(--monwui-radius-button);color:#1b1f28;cursor:pointer;font-size:12px;font-weight:800;padding:9px 14px}
 .jmsdm-plnew-create:disabled{cursor:progress;opacity:.5}
+#jms-details-modal-root .jmsdm-watched.active{background:rgba(244,244,247,.14);border-color:rgba(244,244,247,.35)!important}
+#jms-details-modal-root .jmsdm-watched.active svg{color:#ffc107}
